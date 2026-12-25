@@ -26,7 +26,8 @@ struct ProjectHeader: View {
                         Text(project.name)
                             .font(isCompact ? .headline : .title3.bold())
                             .multilineTextAlignment(.leading)
-                            .lineLimit(2)
+                            // Wraps onto as many lines as the name needs, never truncated.
+                            .fixedSize(horizontal: false, vertical: true)
                     } icon: {
                         Image(systemName: iconName)
                     }
@@ -63,12 +64,14 @@ struct ProjectCover: View {
     let photo: Photo?
     /// Loads a photo's full-size JPEG data, for the sharper version.
     var loadImageData: (Photo.ID) async -> Data? = { _ in nil }
+    /// Width divided by height; the overview mosaic uses wide and tall covers as well as squares.
+    var aspectRatio: CGFloat = 1
 
     @State private var image: UIImage?
 
     var body: some View {
         Color.clear
-            .aspectRatio(1, contentMode: .fit)
+            .aspectRatio(aspectRatio, contentMode: .fit)
             .overlay {
                 if let photo {
                     Image(uiImage: image ?? photo.thumbnail)

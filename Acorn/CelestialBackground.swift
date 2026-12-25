@@ -2,8 +2,7 @@ import CoreMotion
 import SwiftUI
 
 /// A dark, starry sky with soft glowing orbs of color that drift slowly and blend into each other.
-/// Tipping the phone pushes the orbs toward the low side of the screen. They slowly settle
-/// back once the phone is held still, so whatever angle it's held at becomes the new "level".
+/// Tipping the phone away from a 30° reading angle pushes the orbs toward the low side of the screen.
 struct CelestialBackground: View {
     /// Stops the animation and motion updates (for example, while something covers the screen).
     var isPaused = false
@@ -163,18 +162,20 @@ private final class OrbSimulation {
     ]
 
     /// How strongly orbs are pulled back toward their wander path.
-    private let springStrength = 0.8
+    private let springStrength = 0.4
     /// How strongly tilting pushes the orbs (screen widths per second² per g of tilt).
-    private let tiltStrength = 1.3
+    private let tiltStrength = 0.65
     /// How quickly orbs lose speed, so they glide rather than bounce.
     private let damping = 1.6
-    /// Seconds for a held angle to become the new "level".
-    private let levelingSeconds = 4.0
+    /// The "level" pose: the phone held in portrait, its top raised 30° up from lying flat.
+    /// Gravity there is in the phone's coordinates, in g: none sideways, and sin(30°) pulling
+    /// toward the bottom edge.
+    private static let restingAngle = Angle.degrees(30)
+    private let level = CGVector(dx: 0, dy: -sin(restingAngle.radians))
 
     private(set) var orbs: [Orb]
     /// The current tilt away from "level", in screen directions (x right, y down).
     private(set) var tilt = CGVector.zero
-    private var level: CGVector?
     private var lastDate: Date?
 
     init() {
@@ -187,8 +188,8 @@ private final class OrbSimulation {
                 weight: .random(in: 0.6...1.3),
                 // Spread out across the screen so they meet now and then rather than piling up.
                 wanderAmplitude: CGVector(dx: .random(in: 0.3...0.45), dy: .random(in: 0.3...0.45)),
-                // A full sweep across its path takes roughly 25–50 seconds: slow, but visible.
-                wanderSpeed: CGVector(dx: .random(in: 0.12...0.25), dy: .random(in: 0.12...0.25)),
+                // A full sweep across its path takes roughly 40–90 seconds: slow, but visible.
+                wanderSpeed: CGVector(dx: .random(in: 0.07...0.15), dy: .random(in: 0.07...0.15)),
                 phase: .random(in: 0..<(2 * .pi)),
                 // One full grow-and-shrink takes roughly 15–30 seconds.
                 breathSpeed: .random(in: 0.2...0.4),
@@ -208,12 +209,6 @@ private final class OrbSimulation {
         guard dt > 0 else { return }
 
         if let gravity {
-            // "Level" slowly follows the phone, so tilt only reflects recent changes in angle.
-            let follow = 1 - exp(-dt / levelingSeconds)
-            let level = level.map {
-                CGVector(dx: $0.dx + (gravity.dx - $0.dx) * follow, dy: $0.dy + (gravity.dy - $0.dy) * follow)
-            } ?? gravity
-            self.level = level
             // The phone's y axis points up, the screen's points down.
             tilt = CGVector(dx: gravity.dx - level.dx, dy: -(gravity.dy - level.dy))
         }

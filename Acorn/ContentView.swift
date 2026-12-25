@@ -36,8 +36,10 @@ struct ContentView: View {
 
     /// Gap between photos inside an open project.
     private static let photoSpacing: CGFloat = 2
-    /// Two project cards per row in the overview.
-    private let overviewColumns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 2)
+    /// Gap between project cards in the overview.
+    private static let overviewSpacing: CGFloat = 12
+    /// The overview's width inside its padding, used to size the mosaic of project cards.
+    @State private var overviewWidth: CGFloat = 0
     private let isCameraAvailable = AVCaptureDevice.default(for: .video) != nil
 
     /// The project the Camera and Play buttons act on; falls back to the first project.
@@ -256,35 +258,55 @@ struct ContentView: View {
         }
     }
 
-    /// Every project as a card showing its most recent photo, two per row.
-    /// Tapping a card opens that project.
+    /// Every project as a card showing its most recent photo. One project fills the width,
+    /// two sit side by side, and more are arranged as a mosaic of rows with cards of
+    /// different widths. Tapping a card opens that project.
     private var projectsOverview: some View {
-        LazyVGrid(columns: overviewColumns, alignment: .leading, spacing: 20) {
-            ForEach(store.projects) { project in
-                VStack(alignment: .leading, spacing: 0) {
-                    ProjectHeader(
-                        project: project,
-                        isCurrent: project.id == currentProject?.id,
-                        isExpanded: false,
-                        isEmpty: false,
-                        isCompact: true,
-                        onSelect: { openProject(project) }
-                    )
-                    Button {
-                        openProject(project)
-                    } label: {
-                        ProjectCover(
-                            photo: store.photos(in: project.id).first,
-                            loadImageData: { await store.imageData(for: $0) }
+        let rows = OverviewMosaic.rows(for: store.projects)
+        return LazyVStack(alignment: .leading, spacing: 20) {
+            ForEach(rows) { row in
+                // Bottom-aligned so covers in a row line up even when one name wraps onto more lines.
+                HStack(alignment: .bottom, spacing: Self.overviewSpacing) {
+                    ForEach(row.cards) { card in
+                        projectCard(
+                            for: card.project,
+                            width: row.width(of: card, in: overviewWidth, spacing: Self.overviewSpacing),
+                            height: row.coverHeight(in: overviewWidth, spacing: Self.overviewSpacing)
                         )
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Shows all photos in this project.")
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { overviewWidth = $0 }
         .padding(.horizontal)
         .padding(.vertical, 12)
+    }
+
+    /// One project in the overview: its name above a cover of the given size.
+    private func projectCard(for project: Project, width: CGFloat, height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ProjectHeader(
+                project: project,
+                isCurrent: project.id == currentProject?.id,
+                isExpanded: false,
+                isEmpty: false,
+                isCompact: true,
+                onSelect: { openProject(project) }
+            )
+            Button {
+                openProject(project)
+            } label: {
+                ProjectCover(
+                    photo: store.photos(in: project.id).first,
+                    loadImageData: { await store.imageData(for: $0) },
+                    aspectRatio: height > 0 ? width / height : 1
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows all photos in this project.")
+        }
+        .frame(width: max(width, 0))
     }
 
     /// One open project: its header and all of its photos, seven per row.

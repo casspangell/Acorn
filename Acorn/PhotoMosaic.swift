@@ -99,3 +99,93 @@ struct MosaicLayout: Layout {
         .padding()
     }
 }
+
+/// Arranges the projects overview into rows of cards that always fill the width.
+///
+/// Each row is a grid of equal column units: a card spans one or more columns and
+/// every cover in a row has the same height, so different spans give wide, tall,
+/// or square covers.
+///
+/// | Projects | Layout                                                          |
+/// |----------|-----------------------------------------------------------------|
+/// | 1        | one full-width square                                           |
+/// | 2        | two squares side by side                                        |
+/// | 3+       | repeating rows: wide + tall, three squares, tall + wide         |
+enum OverviewMosaic {
+    struct Card: Identifiable {
+        let project: Project
+        /// How many column units this card spans.
+        let span: Int
+        var id: Project.ID { project.id }
+    }
+
+    struct Row: Identifiable {
+        let cards: [Card]
+        /// Cover height, in column units.
+        let heightUnits: CGFloat
+        var id: Project.ID? { cards.first?.id }
+
+        private var columns: Int { cards.reduce(0) { $0 + $1.span } }
+
+        /// The width of one column unit for the given total width.
+        private func unit(in width: CGFloat, spacing: CGFloat) -> CGFloat {
+            max((width - spacing * CGFloat(columns - 1)) / CGFloat(columns), 0)
+        }
+
+        /// A card's width, including the gaps between the columns it spans.
+        func width(of card: Card, in width: CGFloat, spacing: CGFloat) -> CGFloat {
+            CGFloat(card.span) * unit(in: width, spacing: spacing) + CGFloat(card.span - 1) * spacing
+        }
+
+        /// The shared height of every cover in this row.
+        func coverHeight(in width: CGFloat, spacing: CGFloat) -> CGFloat {
+            heightUnits * unit(in: width, spacing: spacing)
+        }
+    }
+
+    /// Row patterns used for three or more projects, repeated in order:
+    /// the spans of the cards and the cover height in column units.
+    private static let patterns: [(spans: [Int], heightUnits: CGFloat)] = [
+        ([2, 1], 1.5),    // a wide card beside a tall one
+        ([1, 1, 1], 1),   // three squares
+        ([1, 2], 1.5),    // a tall card beside a wide one
+    ]
+
+    /// The shape of each row for `count` projects: how many columns each card spans
+    /// and the cover height in column units. Shared with the tutorial's miniature overview.
+    static func rowShapes(for count: Int) -> [(spans: [Int], heightUnits: CGFloat)] {
+        switch count {
+        case ...0:
+            return []
+        case 1, 2:
+            return [(Array(repeating: 1, count: count), 1)]
+        default:
+            var shapes: [(spans: [Int], heightUnits: CGFloat)] = []
+            var remaining = count
+            var patternIndex = 0
+            while remaining > 0 {
+                let pattern = patterns[patternIndex % patterns.count]
+                if remaining >= pattern.spans.count {
+                    shapes.append(pattern)
+                    remaining -= pattern.spans.count
+                    patternIndex += 1
+                } else {
+                    // Too few projects left for the next pattern: share the row equally.
+                    // A lone last project gets a wide cover rather than a huge square.
+                    shapes.append((Array(repeating: 1, count: remaining), remaining == 1 ? 0.6 : 1))
+                    remaining = 0
+                }
+            }
+            return shapes
+        }
+    }
+
+    static func rows(for projects: [Project]) -> [Row] {
+        var remaining = projects[...]
+        return rowShapes(for: projects.count).map { shape in
+            let cards = zip(remaining.prefix(shape.spans.count), shape.spans).map { Card(project: $0, span: $1) }
+            remaining = remaining.dropFirst(shape.spans.count)
+            return Row(cards: cards, heightUnits: shape.heightUnits)
+        }
+    }
+}

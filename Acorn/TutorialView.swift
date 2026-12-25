@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The pages of the first-launch tutorial, in order.
 enum TutorialStep: Int, CaseIterable, Identifiable {
-    case welcome, newProject, openProject, takePhoto, play, photoDetail, deleteProject, celebrate
+    case welcome, newProject, openProject, takePhoto, play, photoDetail, renameProject, deleteProject
 
     var id: Int { rawValue }
 
@@ -16,8 +16,8 @@ enum TutorialStep: Int, CaseIterable, Identifiable {
         case .takePhoto: "Take Today’s Photo"
         case .play: "Watch It Grow"
         case .photoDetail: "See Each Day"
+        case .renameProject: "Rename a Project"
         case .deleteProject: "Delete a Project"
-        case .celebrate: "Celebrate Milestones"
         }
     }
 
@@ -35,10 +35,10 @@ enum TutorialStep: Int, CaseIterable, Identifiable {
             "Tap the play button to turn your photos into a video that fades from one day to the next. Tap outside the video to close it."
         case .photoDetail:
             "Tap a photo to see it full size. Retake today’s photo, or remove one you don’t want."
+        case .renameProject:
+            "Open a project and tap the gear button. Type a new name, then tap Save."
         case .deleteProject:
-            "The trash button deletes a project and all of its photos. You’ll always be asked first, because it can’t be undone."
-        case .celebrate:
-            "Your first photo and every full week of photos earn confetti. Each finished week becomes a row of seven."
+            "Open a project and tap the gear button to open its settings. Delete Project is at the bottom. You’ll always be asked first, because it can’t be undone."
         }
     }
 
@@ -52,8 +52,8 @@ enum TutorialStep: Int, CaseIterable, Identifiable {
         case .takePhoto: TakePhotoDemo(isActive: isActive)
         case .play: PlayDemo(isActive: isActive)
         case .photoDetail: PhotoDetailDemo(isActive: isActive)
+        case .renameProject: RenameProjectDemo(isActive: isActive)
         case .deleteProject: DeleteProjectDemo(isActive: isActive)
-        case .celebrate: CelebrateDemo(isActive: isActive)
         }
     }
 }
@@ -263,20 +263,29 @@ private struct OpenProjectDemo: View {
 
     private let photoCount = 5
 
+    /// Enough projects to show the overview's mosaic of different card sizes.
+    private var projects: [MockOverview.Project] {
+        Mock.overviewProjectNames.enumerated().map { index, name in
+            MockOverview.Project(name: name, coverIndex: name == Mock.projectName ? photoCount - 1 : index + 5)
+        }
+    }
+
+    /// Where the project this demo opens sits in the overview.
+    private var openedIndex: Int {
+        projects.firstIndex { $0.name == Mock.projectName } ?? 0
+    }
+
     var body: some View {
         MockScreen(isActive: isActive) {
             MockToolbar(icons: isOpen ? ["play", "camera"] : ["plus"])
             if isOpen {
                 MockProjectView(name: Mock.projectName, photoCount: photoCount)
                     .transition(
-                        .scale(scale: 0.4, anchor: Mock.unitPoint(MockOverview.coverCenter(0)))
+                        .scale(scale: 0.4, anchor: Mock.unitPoint(MockOverview.coverCenter(openedIndex, of: projects.count)))
                             .combined(with: .opacity)
                     )
             } else {
-                MockOverview(projects: [
-                    MockOverview.Project(name: Mock.projectName, coverIndex: photoCount - 1),
-                    MockOverview.Project(name: Mock.secondProjectName, coverIndex: 6),
-                ])
+                MockOverview(projects: projects, currentIndex: openedIndex)
                 .transition(.opacity)
             }
             MockPointer(state: pointer)
@@ -286,7 +295,7 @@ private struct OpenProjectDemo: View {
             reset: { pointer = PointerState(); isOpen = false },
             showEnd: { isOpen = true }
         ) {
-            try await $pointer.move(to: MockOverview.coverCenter(0))
+            try await $pointer.move(to: MockOverview.coverCenter(openedIndex, of: projects.count))
             try await $pointer.tap()
             withAnimation(.spring(duration: 0.5)) { isOpen = true }
             try await demoPause(1.4)
@@ -451,10 +460,70 @@ private struct PhotoDetailDemo: View {
     }
 }
 
-/// Taps the trash button; the warning appears, and the finger taps Cancel.
+/// Taps the gear button to open Project Settings, types a new name, and taps Save;
+/// the open project's title changes to the new name.
+private struct RenameProjectDemo: View {
+    let isActive: Bool
+    @State private var pointer = PointerState()
+    @State private var isShowingSettings = false
+    @State private var isEditing = false
+    @State private var fieldText = Mock.projectName
+    @State private var projectName = Mock.projectName
+
+    var body: some View {
+        MockScreen(isActive: isActive) {
+            MockToolbar(icons: ["play", "camera"])
+            MockProjectView(name: projectName, photoCount: 5)
+            if isShowingSettings {
+                MockProjectSettings(name: fieldText, isEditing: isEditing)
+                    .transition(.move(edge: .bottom))
+            }
+            MockPointer(state: pointer)
+        }
+        .demoLoop(
+            isActive: isActive,
+            reset: {
+                pointer = PointerState()
+                isShowingSettings = false
+                isEditing = false
+                fieldText = Mock.projectName
+                projectName = Mock.projectName
+            },
+            showEnd: { projectName = Mock.renamedProjectName }
+        ) {
+            try await $pointer.move(to: MockProjectView.settingsButton)
+            try await $pointer.tap()
+            withAnimation(.spring(duration: 0.45)) { isShowingSettings = true }
+            try await demoPause(0.8)
+            try await $pointer.move(to: MockProjectSettings.nameField)
+            try await $pointer.tap()
+            isEditing = true
+            $pointer.hide()
+            try await demoPause(0.4)
+            // Clear the old name, then type the new one a letter at a time.
+            fieldText = ""
+            try await demoPause(0.3)
+            for character in Mock.renamedProjectName {
+                fieldText.append(character)
+                try await demoPause(0.12)
+            }
+            try await demoPause(0.6)
+            try await $pointer.move(to: MockProjectSettings.saveButton)
+            try await $pointer.tap()
+            isEditing = false
+            withAnimation(.spring(duration: 0.4)) { isShowingSettings = false }
+            withAnimation(.easeInOut(duration: 0.3)) { projectName = fieldText }
+            $pointer.hide()
+        }
+    }
+}
+
+/// Taps the gear button to open Project Settings, taps Delete Project at the bottom;
+/// the warning appears, and the finger taps Cancel, then closes the settings.
 private struct DeleteProjectDemo: View {
     let isActive: Bool
     @State private var pointer = PointerState()
+    @State private var isShowingSettings = false
     @State private var isConfirming = false
 
     private let alertHeight: CGFloat = 128
@@ -463,6 +532,10 @@ private struct DeleteProjectDemo: View {
         MockScreen(isActive: isActive) {
             MockToolbar(icons: ["play", "camera"])
             MockProjectView(name: Mock.projectName, photoCount: 5)
+            if isShowingSettings {
+                MockProjectSettings(name: Mock.projectName)
+                    .transition(.move(edge: .bottom))
+            }
             if isConfirming {
                 MockAlert(
                     title: "Delete “\(Mock.projectName)”?",
@@ -478,52 +551,25 @@ private struct DeleteProjectDemo: View {
         }
         .demoLoop(
             isActive: isActive,
-            reset: { pointer = PointerState(); isConfirming = false },
-            showEnd: { isConfirming = true }
+            reset: { pointer = PointerState(); isShowingSettings = false; isConfirming = false },
+            showEnd: { isShowingSettings = true; isConfirming = true }
         ) {
-            try await $pointer.move(to: MockProjectView.trashButton)
+            try await $pointer.move(to: MockProjectView.settingsButton)
+            try await $pointer.tap()
+            withAnimation(.spring(duration: 0.45)) { isShowingSettings = true }
+            try await demoPause(0.8)
+            try await $pointer.move(to: MockProjectSettings.deleteButton)
             try await $pointer.tap()
             withAnimation(.spring(duration: 0.35)) { isConfirming = true }
             try await demoPause(2.0)
             try await $pointer.move(to: MockAlert.buttonCenter(.cancel, height: alertHeight))
             try await $pointer.tap()
             withAnimation(.easeOut(duration: 0.2)) { isConfirming = false }
+            try await demoPause(0.5)
+            try await $pointer.move(to: MockProjectSettings.cancelButton)
+            try await $pointer.tap()
+            withAnimation(.spring(duration: 0.4)) { isShowingSettings = false }
             $pointer.hide()
-        }
-    }
-}
-
-/// The seventh photo completes a week: it becomes a row of seven, and confetti bursts.
-private struct CelebrateDemo: View {
-    let isActive: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var photoCount = 6
-    @State private var isCelebrating = false
-
-    var body: some View {
-        MockScreen(isActive: isActive) {
-            MockToolbar(icons: ["play", "camera"])
-            MockProjectView(name: Mock.projectName, photoCount: photoCount)
-            if isCelebrating {
-                if !reduceMotion {
-                    ConfettiView()
-                        .frame(width: Mock.size.width, height: Mock.size.height)
-                }
-                MockCelebrationCard()
-                    .transition(.scale(scale: 0.5).combined(with: .opacity))
-            }
-        }
-        .demoLoop(
-            isActive: isActive,
-            reset: { photoCount = 6; isCelebrating = false },
-            showEnd: { photoCount = 7; isCelebrating = true }
-        ) {
-            try await demoPause(0.4)
-            withAnimation(.spring(duration: 0.6, bounce: 0.25)) { photoCount = 7 }
-            try await demoPause(0.6)
-            withAnimation(.spring(duration: 0.5, bounce: 0.4)) { isCelebrating = true }
-            try await demoPause(3.4)
-            withAnimation(.easeOut(duration: 0.3)) { isCelebrating = false }
         }
     }
 }
@@ -668,7 +714,15 @@ private enum Mock {
     static let cornerRadius: CGFloat = 32
 
     static let projectName = String(localized: "Garden", comment: "Sample project name in the tutorial.")
-    static let secondProjectName = String(localized: "Sunsets", comment: "Sample project name in the tutorial.")
+    /// The sample projects in the overview, in order. Includes `projectName`, the one the tutorial opens.
+    static let overviewProjectNames = [
+        String(localized: "Weight Loss", comment: "Sample project name in the tutorial."),
+        String(localized: "Sunset", comment: "Sample project name in the tutorial."),
+        projectName,
+        String(localized: "Hikes", comment: "Sample project name in the tutorial."),
+        String(localized: "Puppy", comment: "Sample project name in the tutorial."),
+    ]
+    static let renamedProjectName = String(localized: "My Garden", comment: "Sample new project name typed in the tutorial's rename demo.")
 
     /// A point in the mock screen as a unit point, for transition anchors.
     static func unitPoint(_ point: CGPoint) -> UnitPoint {
@@ -768,11 +822,41 @@ private struct MockOverview: View {
     }
 
     let projects: [Project]
+    /// The project marked as current with a checkmark.
+    var currentIndex = 0
 
-    private static let cardSize = CGSize(width: 95, height: 113)
+    // The overview's layout, scaled down to the mock screen.
+    private static let inset: CGFloat = 10
+    private static let spacing: CGFloat = 10
+    private static let rowSpacing: CGFloat = 12
+    private static let top: CGFloat = 60
+    /// Room for a two-line name above each cover, plus the gap below it.
+    /// Longer names wrap upward into the gap above instead of being cut off.
+    private static let headerHeight: CGFloat = 31
 
-    static func coverCenter(_ index: Int) -> CGPoint {
-        CGPoint(x: 57.5 + CGFloat(index % 2) * 105, y: 125.5 + CGFloat(index / 2) * 125)
+    /// The cover of every card, arranged as the same mosaic the real overview uses.
+    static func coverFrames(count: Int) -> [CGRect] {
+        let width = Mock.size.width - inset * 2
+        var frames: [CGRect] = []
+        var y = top
+        for shape in OverviewMosaic.rowShapes(for: count) {
+            let columns = CGFloat(shape.spans.reduce(0, +))
+            let unit = (width - spacing * (columns - 1)) / columns
+            let height = shape.heightUnits * unit
+            var x = inset
+            for span in shape.spans {
+                let cardWidth = CGFloat(span) * unit + CGFloat(span - 1) * spacing
+                frames.append(CGRect(x: x, y: y + headerHeight, width: cardWidth, height: height))
+                x += cardWidth + spacing
+            }
+            y += headerHeight + height + rowSpacing
+        }
+        return frames
+    }
+
+    static func coverCenter(_ index: Int, of count: Int) -> CGPoint {
+        let frame = coverFrames(count: count)[index]
+        return CGPoint(x: frame.midX, y: frame.midY)
     }
 
     var body: some View {
@@ -793,28 +877,29 @@ private struct MockOverview: View {
                 .position(x: Mock.size.width / 2, y: Mock.size.height / 2)
             }
 
-            ForEach(Array(projects.enumerated()), id: \.element.id) { index, project in
-                card(for: project, isCurrent: index == 0)
-                    .frame(width: Self.cardSize.width, height: Self.cardSize.height)
-                    .position(
-                        x: 57.5 + CGFloat(index % 2) * 105,
-                        y: 116.5 + CGFloat(index / 2) * 125
-                    )
+            let frames = Self.coverFrames(count: projects.count)
+            ForEach(Array(zip(projects, frames).enumerated()), id: \.element.0.id) { index, item in
+                let (project, cover) = item
+                card(for: project, isCurrent: index == currentIndex, coverSize: cover.size)
+                    // Bottom-aligned so the cover stays put however many lines the name takes.
+                    .frame(width: cover.width, height: cover.height + Self.headerHeight, alignment: .bottom)
+                    .position(x: cover.midX, y: cover.midY - Self.headerHeight / 2)
             }
         }
         .frame(width: Mock.size.width, height: Mock.size.height, alignment: .topLeading)
     }
 
-    private func card(for project: Project, isCurrent: Bool) -> some View {
+    private func card(for project: Project, isCurrent: Bool, coverSize: CGSize) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Image(systemName: isCurrent ? "checkmark.circle.fill" : "circle")
+                // Wraps onto as many lines as the name needs, never truncated.
                 Text(verbatim: project.name)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-            .frame(height: 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Group {
                 if let coverIndex = project.coverIndex {
@@ -828,18 +913,19 @@ private struct MockOverview: View {
                         }
                 }
             }
-            .frame(width: Self.cardSize.width, height: Self.cardSize.width)
+            .frame(width: coverSize.width, height: coverSize.height)
         }
     }
 }
 
-/// An open project: its name and trash button, then the week's mosaic and rows of seven.
+/// An open project: the Settings button, its name, then the week's mosaic and rows of seven.
 private struct MockProjectView: View {
     let name: String
     let photoCount: Int
 
     static let backButton = CGPoint(x: 50, y: 70)
-    static let trashButton = CGPoint(x: 198, y: 70)
+    /// The gear button on the leading side of the toolbar, which opens Project Settings.
+    static let settingsButton = CGPoint(x: 26, y: 40)
     /// The newest photo's big tile, at the top-left of the mosaic.
     static let largeTileCenter = CGPoint(x: 59.5, y: 137.5)
 
@@ -861,10 +947,11 @@ private struct MockProjectView: View {
             .frame(height: 24)
             .offset(x: 14, y: 58)
 
-            Image(systemName: "trash")
-                .font(.system(size: 14))
-                .foregroundStyle(.red)
-                .position(Self.trashButton)
+            Image(systemName: "gearshape")
+                .font(.system(size: 14, weight: .medium))
+                .frame(width: 34, height: 30)
+                .background(.white.opacity(0.14), in: .capsule)
+                .position(Self.settingsButton)
 
             VStack(alignment: .leading, spacing: 2) {
                 if photoCount == 0 {
@@ -895,6 +982,79 @@ private struct MockProjectView: View {
             .offset(x: 10, y: 88)
         }
         .frame(width: Mock.size.width, height: Mock.size.height, alignment: .topLeading)
+    }
+}
+
+/// The Project Settings sheet: Cancel and Save, the name field, and Delete Project pinned to the bottom.
+private struct MockProjectSettings: View {
+    let name: String
+    /// Shows a text cursor after the name, as if the field is being typed in.
+    var isEditing = false
+
+    /// The sheet covers the lower part of the screen, like the app's medium-height sheet.
+    private static let top: CGFloat = 190
+    static let cancelButton = CGPoint(x: 30, y: top + 24)
+    static let saveButton = CGPoint(x: Mock.size.width - 26, y: top + 24)
+    static let nameField = CGPoint(x: Mock.size.width / 2, y: top + 78)
+    static let deleteButton = CGPoint(x: Mock.size.width / 2, y: Mock.size.height - 36)
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.25)
+
+            ZStack(alignment: .topLeading) {
+                UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22)
+                    .fill(Color(white: 0.11))
+
+                Capsule()
+                    .fill(.white.opacity(0.3))
+                    .frame(width: 30, height: 4)
+                    .position(x: Mock.size.width / 2, y: 7)
+
+                Text("Cancel")
+                    .font(.system(size: 11))
+                    .position(x: Self.cancelButton.x, y: 24)
+                Text("Project Settings")
+                    .font(.system(size: 12, weight: .semibold))
+                    .position(x: Mock.size.width / 2, y: 24)
+                Text("Save")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tint)
+                    .position(x: Self.saveButton.x, y: Self.saveButton.y - Self.top)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Project Name")
+                        .textCase(.uppercase)
+                        .font(.system(size: 8))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 8)
+                    HStack(spacing: 1) {
+                        Text(verbatim: name)
+                        if isEditing {
+                            Rectangle()
+                                .fill(.tint)
+                                .frame(width: 1.5, height: 13)
+                        }
+                    }
+                    .font(.system(size: 11))
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                    .background(.white.opacity(0.1), in: .rect(cornerRadius: 8))
+                }
+                .padding(.horizontal, 12)
+                .offset(y: 50)
+
+                Label("Delete Project", systemImage: "trash")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.red)
+                    .frame(width: Mock.size.width - 28, height: 32)
+                    .background(.red.opacity(0.18), in: .capsule)
+                    .position(x: Self.deleteButton.x, y: Self.deleteButton.y - Self.top)
+            }
+            .frame(width: Mock.size.width, height: Mock.size.height - Self.top)
+            .offset(y: Self.top)
+        }
+        .frame(width: Mock.size.width, height: Mock.size.height)
     }
 }
 
@@ -1088,28 +1248,6 @@ private struct MockAlert: View {
             .background(.regularMaterial, in: .rect(cornerRadius: 14))
             .position(Self.center)
         }
-        .frame(width: Mock.size.width, height: Mock.size.height)
-    }
-}
-
-/// A small copy of the milestone celebration note.
-private struct MockCelebrationCard: View {
-    var body: some View {
-        let celebration = Celebration.weeks(1)
-        VStack(spacing: 4) {
-            Image(systemName: "party.popper.fill")
-                .font(.system(size: 24))
-                .foregroundStyle(.orange)
-            Text(celebration.title)
-                .font(.system(size: 15, weight: .bold))
-            Text(celebration.message)
-                .font(.system(size: 10))
-                .multilineTextAlignment(.center)
-        }
-        .padding(14)
-        .frame(width: 170)
-        .background(.regularMaterial, in: .rect(cornerRadius: 16))
-        .position(x: Mock.size.width / 2, y: 220)
         .frame(width: Mock.size.width, height: Mock.size.height)
     }
 }
