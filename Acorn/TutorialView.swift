@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The pages of the first-launch tutorial, in order.
 enum TutorialStep: Int, CaseIterable, Identifiable {
-    case welcome, newProject, openProject, takePhoto, play, photoDetail, renameProject, deleteProject
+    case welcome, newProject, openProject, takePhoto, play, photoDetail, renameProject, changeCover, deleteProject
 
     var id: Int { rawValue }
 
@@ -17,6 +17,7 @@ enum TutorialStep: Int, CaseIterable, Identifiable {
         case .play: "Watch It Grow"
         case .photoDetail: "See Each Day"
         case .renameProject: "Rename a Project"
+        case .changeCover: "Change the Cover"
         case .deleteProject: "Delete a Project"
         }
     }
@@ -28,7 +29,7 @@ enum TutorialStep: Int, CaseIterable, Identifiable {
         case .newProject:
             "Tap the + button and give your project a name. Each project keeps its own photos."
         case .openProject:
-            "Tap a project to see all of its photos. Tap its name at the top to go back to all of your projects."
+            "Tap a project's cover to see all of its photos. Tap its name at the top to go back to all of your projects."
         case .takePhoto:
             "Tap the camera button. A faint copy of your last photo helps you line up the same shot every day."
         case .play:
@@ -37,6 +38,8 @@ enum TutorialStep: Int, CaseIterable, Identifiable {
             "Tap a photo to see it full size. Retake today’s photo, or remove one you don’t want."
         case .renameProject:
             "Open a project and tap the gear button. Type a new name, then tap Save."
+        case .changeCover:
+            "In a project’s settings, tap Create Cover Photo. Choose one of your photos, or an icon and a color, then tap Save. The cover is shown on the main screen."
         case .deleteProject:
             "Open a project and tap the gear button to open its settings. Delete Project is at the bottom. This can’t be undone."
         }
@@ -53,6 +56,7 @@ enum TutorialStep: Int, CaseIterable, Identifiable {
         case .play: PlayDemo(isActive: isActive)
         case .photoDetail: PhotoDetailDemo(isActive: isActive)
         case .renameProject: RenameProjectDemo(isActive: isActive)
+        case .changeCover: ChangeCoverDemo(isActive: isActive)
         case .deleteProject: DeleteProjectDemo(isActive: isActive)
         }
     }
@@ -255,7 +259,7 @@ private struct NewProjectDemo: View {
     }
 }
 
-/// Taps a project's card to open it, then taps its name to go back.
+/// Taps a project's cover to open it, then taps its name to go back.
 private struct OpenProjectDemo: View {
     let isActive: Bool
     @State private var pointer = PointerState()
@@ -263,17 +267,11 @@ private struct OpenProjectDemo: View {
 
     private let photoCount = 5
 
-    /// Enough projects to show the overview's mosaic of different card sizes.
     private var projects: [MockOverview.Project] {
-        Mock.overviewProjectNames.enumerated().map { index, name in
-            MockOverview.Project(name: name, coverIndex: name == Mock.projectName ? photoCount - 1 : index + 5)
-        }
+        Mock.overviewProjects(projectCover: .photo(photoCount - 1))
     }
 
-    /// Where the project this demo opens sits in the overview.
-    private var openedIndex: Int {
-        projects.firstIndex { $0.name == Mock.projectName } ?? 0
-    }
+    private let openedIndex = Mock.openedProjectIndex
 
     var body: some View {
         MockScreen(isActive: isActive) {
@@ -285,7 +283,7 @@ private struct OpenProjectDemo: View {
                             .combined(with: .opacity)
                     )
             } else {
-                MockOverview(projects: projects, currentIndex: openedIndex)
+                MockOverview(projects: projects)
                 .transition(.opacity)
             }
             MockPointer(state: pointer)
@@ -518,6 +516,147 @@ private struct RenameProjectDemo: View {
     }
 }
 
+/// Opens Project Settings and taps Create Cover Photo: picks a photo from the library, then
+/// changes it to an icon on a color, saves, and goes back to see the new cover on the main screen.
+private struct ChangeCoverDemo: View {
+    let isActive: Bool
+    @State private var pointer = PointerState()
+    @State private var isShowingProject = true
+    @State private var isShowingSettings = false
+    @State private var isShowingMenu = false
+    @State private var isShowingLibrary = false
+    @State private var isShowingIconPicker = false
+    /// The cover chosen in settings but not saved yet.
+    @State private var editedCover: MockCover?
+    @State private var savedCover: MockCover?
+    @State private var iconSymbol = MockIconPicker.symbols[0]
+    @State private var iconColor = MockIconPicker.colors[0]
+
+    private let photoCount = 5
+    private let openedIndex = Mock.openedProjectIndex
+    // What the finger picks: a photo in the library, then an orange background and a dog icon.
+    private let pickedPhoto = 6
+    private let pickedColor = 5
+    private let pickedSymbol = 7
+
+    private var pickedIconCover: MockCover {
+        .icon(symbol: MockIconPicker.symbols[pickedSymbol], color: MockIconPicker.colors[pickedColor])
+    }
+
+    private var projects: [MockOverview.Project] {
+        Mock.overviewProjects(projectCover: savedCover ?? .photo(photoCount - 1))
+    }
+
+    var body: some View {
+        MockScreen(isActive: isActive) {
+            MockToolbar(icons: isShowingProject ? ["play", "camera"] : ["plus"])
+            if isShowingProject {
+                MockProjectView(name: Mock.projectName, photoCount: photoCount)
+                    .transition(
+                        .scale(scale: 0.4, anchor: Mock.unitPoint(MockOverview.coverCenter(openedIndex, of: projects.count)))
+                            .combined(with: .opacity)
+                    )
+            } else {
+                MockOverview(projects: projects)
+                    .transition(.opacity)
+            }
+            if isShowingSettings {
+                MockProjectSettings(
+                    name: Mock.projectName,
+                    cover: editedCover ?? .photo(photoCount - 1),
+                    hasCustomCover: editedCover != nil,
+                    isShowingCoverMenu: isShowingMenu
+                )
+                .transition(.move(edge: .bottom))
+            }
+            if isShowingLibrary {
+                MockPhotoLibrary()
+                    .transition(.move(edge: .bottom))
+            }
+            if isShowingIconPicker {
+                MockIconPicker(symbol: iconSymbol, color: iconColor)
+                    .transition(.move(edge: .bottom))
+            }
+            MockPointer(state: pointer)
+        }
+        .demoLoop(
+            isActive: isActive,
+            reset: {
+                pointer = PointerState()
+                isShowingProject = true
+                isShowingSettings = false
+                isShowingMenu = false
+                isShowingLibrary = false
+                isShowingIconPicker = false
+                editedCover = nil
+                savedCover = nil
+                iconSymbol = MockIconPicker.symbols[0]
+                iconColor = MockIconPicker.colors[0]
+            },
+            showEnd: {
+                isShowingProject = false
+                savedCover = pickedIconCover
+            }
+        ) {
+            try await $pointer.move(to: MockProjectView.settingsButton)
+            try await $pointer.tap()
+            withAnimation(.spring(duration: 0.45)) { isShowingSettings = true }
+            try await demoPause(0.8)
+
+            // First, a photo from the library.
+            try await $pointer.move(to: MockProjectSettings.coverButton)
+            try await $pointer.tap()
+            withAnimation(.spring(duration: 0.3)) { isShowingMenu = true }
+            try await demoPause(0.5)
+            try await $pointer.move(to: MockProjectSettings.photoMenuItem)
+            try await $pointer.tap()
+            withAnimation(.easeOut(duration: 0.15)) { isShowingMenu = false }
+            withAnimation(.spring(duration: 0.45)) { isShowingLibrary = true }
+            try await demoPause(0.7)
+            try await $pointer.move(to: MockPhotoLibrary.photoCenter(pickedPhoto))
+            try await $pointer.tap()
+            withAnimation(.spring(duration: 0.4)) { isShowingLibrary = false }
+            withAnimation(.easeInOut(duration: 0.3)) { editedCover = .photo(pickedPhoto) }
+            try await demoPause(1.0)
+
+            // Then, an icon on a color instead.
+            try await $pointer.move(to: MockProjectSettings.coverButton)
+            try await $pointer.tap()
+            withAnimation(.spring(duration: 0.3)) { isShowingMenu = true }
+            try await demoPause(0.5)
+            try await $pointer.move(to: MockProjectSettings.iconMenuItem)
+            try await $pointer.tap()
+            withAnimation(.easeOut(duration: 0.15)) { isShowingMenu = false }
+            withAnimation(.spring(duration: 0.45)) { isShowingIconPicker = true }
+            try await demoPause(0.7)
+            try await $pointer.move(to: MockIconPicker.colorCenter(pickedColor))
+            try await $pointer.tap()
+            withAnimation(.easeInOut(duration: 0.25)) { iconColor = MockIconPicker.colors[pickedColor] }
+            try await demoPause(0.3)
+            try await $pointer.move(to: MockIconPicker.iconCenter(pickedSymbol))
+            try await $pointer.tap()
+            withAnimation(.easeInOut(duration: 0.25)) { iconSymbol = MockIconPicker.symbols[pickedSymbol] }
+            try await demoPause(0.6)
+            try await $pointer.move(to: MockIconPicker.useButton)
+            try await $pointer.tap()
+            withAnimation(.spring(duration: 0.4)) { isShowingIconPicker = false }
+            withAnimation(.easeInOut(duration: 0.3)) { editedCover = pickedIconCover }
+            try await demoPause(0.9)
+
+            // Save, then go back to see the new cover on the main screen.
+            try await $pointer.move(to: MockProjectSettings.saveButton)
+            try await $pointer.tap()
+            withAnimation(.spring(duration: 0.4)) { isShowingSettings = false }
+            savedCover = editedCover
+            try await demoPause(0.5)
+            try await $pointer.move(to: MockProjectView.backButton)
+            try await $pointer.tap()
+            withAnimation(.spring(duration: 0.5)) { isShowingProject = false }
+            $pointer.hide()
+        }
+    }
+}
+
 /// Taps the gear button to open Project Settings, taps Delete Project at the bottom;
 /// the warning appears, and the finger taps Cancel, then closes the settings.
 private struct DeleteProjectDemo: View {
@@ -724,6 +863,17 @@ private enum Mock {
     ]
     static let renamedProjectName = String(localized: "My Garden", comment: "Sample new project name typed in the tutorial's rename demo.")
 
+    /// Enough projects to show the overview's mosaic of different card sizes.
+    /// `projectCover` is the cover of `projectName`, the project the tutorial opens.
+    static func overviewProjects(projectCover: MockCover) -> [MockOverview.Project] {
+        overviewProjectNames.enumerated().map { index, name in
+            MockOverview.Project(name: name, cover: name == projectName ? projectCover : .photo(index + 5))
+        }
+    }
+
+    /// Where `projectName` sits in the overview.
+    static let openedProjectIndex = overviewProjectNames.firstIndex(of: projectName) ?? 0
+
     /// A point in the mock screen as a unit point, for transition anchors.
     static func unitPoint(_ point: CGPoint) -> UnitPoint {
         UnitPoint(x: point.x / size.width, y: point.y / size.height)
@@ -783,6 +933,34 @@ private struct MockPhoto: View {
     }
 }
 
+/// A project's cover: one of its photos, an icon on a color, or the app icon when it has neither.
+private enum MockCover: Equatable {
+    case appIcon
+    case photo(Int)
+    case icon(symbol: String, color: Color)
+}
+
+private struct MockCoverView: View {
+    let cover: MockCover
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        Group {
+            switch cover {
+            case .appIcon:
+                Image(.defaultProjectCover)
+                    .resizable()
+                    .scaledToFill()
+            case .photo(let index):
+                MockPhoto(index: index, cornerRadius: 0)
+            case .icon(let symbol, let color):
+                IconCoverArt(symbol: symbol, background: color)
+            }
+        }
+        .clipShape(.rect(cornerRadius: cornerRadius))
+    }
+}
+
 /// The toolbar buttons at the top trailing corner.
 private struct MockToolbar: View {
     let icons: [String]
@@ -813,26 +991,21 @@ private struct MockToolbar: View {
     }
 }
 
-/// The overview of projects: two cards per row, or the empty state.
+/// The overview of projects: a mosaic of covers without names, or the empty state.
 private struct MockOverview: View {
     struct Project: Identifiable {
         let name: String
-        let coverIndex: Int?
+        let cover: MockCover
         var id: String { name }
     }
 
     let projects: [Project]
-    /// The project marked as current with a checkmark.
-    var currentIndex = 0
 
     // The overview's layout, scaled down to the mock screen.
     private static let inset: CGFloat = 10
     private static let spacing: CGFloat = 10
-    private static let rowSpacing: CGFloat = 12
+    private static let rowSpacing: CGFloat = 16
     private static let top: CGFloat = 60
-    /// Room for a two-line name above each cover, plus the gap below it.
-    /// Longer names wrap upward into the gap above instead of being cut off.
-    private static let headerHeight: CGFloat = 31
 
     /// The cover of every card, arranged as the same mosaic the real overview uses.
     static func coverFrames(count: Int) -> [CGRect] {
@@ -846,10 +1019,10 @@ private struct MockOverview: View {
             var x = inset
             for span in shape.spans {
                 let cardWidth = CGFloat(span) * unit + CGFloat(span - 1) * spacing
-                frames.append(CGRect(x: x, y: y + headerHeight, width: cardWidth, height: height))
+                frames.append(CGRect(x: x, y: y, width: cardWidth, height: height))
                 x += cardWidth + spacing
             }
-            y += headerHeight + height + rowSpacing
+            y += height + rowSpacing
         }
         return frames
     }
@@ -878,43 +1051,13 @@ private struct MockOverview: View {
             }
 
             let frames = Self.coverFrames(count: projects.count)
-            ForEach(Array(zip(projects, frames).enumerated()), id: \.element.0.id) { index, item in
-                let (project, cover) = item
-                card(for: project, isCurrent: index == currentIndex, coverSize: cover.size)
-                    // Bottom-aligned so the cover stays put however many lines the name takes.
-                    .frame(width: cover.width, height: cover.height + Self.headerHeight, alignment: .bottom)
-                    .position(x: cover.midX, y: cover.midY - Self.headerHeight / 2)
+            ForEach(Array(zip(projects, frames)), id: \.0.id) { project, cover in
+                MockCoverView(cover: project.cover, cornerRadius: 12)
+                    .frame(width: cover.width, height: cover.height)
+                    .position(x: cover.midX, y: cover.midY)
             }
         }
         .frame(width: Mock.size.width, height: Mock.size.height, alignment: .topLeading)
-    }
-
-    private func card(for project: Project, isCurrent: Bool, coverSize: CGSize) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Image(systemName: isCurrent ? "checkmark.circle.fill" : "circle")
-                // Wraps onto as many lines as the name needs, never truncated.
-                Text(verbatim: project.name)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Group {
-                if let coverIndex = project.coverIndex {
-                    MockPhoto(index: coverIndex, cornerRadius: 12)
-                } else {
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(.white.opacity(0.1))
-                        .overlay {
-                            Image(systemName: "camera")
-                                .foregroundStyle(.secondary)
-                        }
-                }
-            }
-            .frame(width: coverSize.width, height: coverSize.height)
-        }
     }
 }
 
@@ -985,17 +1128,34 @@ private struct MockProjectView: View {
     }
 }
 
-/// The Project Settings sheet: Cancel and Save, the name field, and Delete Project pinned to the bottom.
+/// The Project Settings sheet: Cancel and Save, the name field, the cover photo, and
+/// Delete Project pinned to the bottom.
 private struct MockProjectSettings: View {
     let name: String
     /// Shows a text cursor after the name, as if the field is being typed in.
     var isEditing = false
+    /// Without a custom cover, this is the newest of the sample project's five photos.
+    var cover: MockCover = .photo(4)
+    /// Whether a cover was chosen, which changes the button from Create to Change.
+    var hasCustomCover = false
+    /// Shows the Photo and Icon menu below the cover button.
+    var isShowingCoverMenu = false
 
     /// The sheet covers the lower part of the screen, like the app's medium-height sheet.
-    private static let top: CGFloat = 190
+    private static let top: CGFloat = 170
+    private static let coverRowTop: CGFloat = 116
+    private static let coverRowHeight: CGFloat = 52
+    private static let menuTop: CGFloat = coverRowTop + coverRowHeight + 4
+    private static let menuItemHeight: CGFloat = 28
+    private static let menuLeading: CGFloat = 68
+    private static let menuWidth: CGFloat = 120
+
     static let cancelButton = CGPoint(x: 30, y: top + 24)
     static let saveButton = CGPoint(x: Mock.size.width - 26, y: top + 24)
     static let nameField = CGPoint(x: Mock.size.width / 2, y: top + 78)
+    static let coverButton = CGPoint(x: 125, y: top + coverRowTop + coverRowHeight / 2)
+    static let photoMenuItem = CGPoint(x: menuLeading + menuWidth / 2, y: top + menuTop + menuItemHeight / 2)
+    static let iconMenuItem = CGPoint(x: photoMenuItem.x, y: photoMenuItem.y + menuItemHeight)
     static let deleteButton = CGPoint(x: Mock.size.width / 2, y: Mock.size.height - 36)
 
     var body: some View {
@@ -1023,11 +1183,7 @@ private struct MockProjectSettings: View {
                     .position(x: Self.saveButton.x, y: Self.saveButton.y - Self.top)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Project Name")
-                        .textCase(.uppercase)
-                        .font(.system(size: 8))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 8)
+                    sectionHeader("Project Name")
                     HStack(spacing: 1) {
                         Text(verbatim: name)
                         if isEditing {
@@ -1044,17 +1200,225 @@ private struct MockProjectSettings: View {
                 .padding(.horizontal, 12)
                 .offset(y: 50)
 
+                sectionHeader("Cover Photo")
+                    .padding(.horizontal, 12)
+                    .frame(height: 10)
+                    .offset(y: Self.coverRowTop - 14)
+                HStack(spacing: 10) {
+                    MockCoverView(cover: cover, cornerRadius: 7)
+                        .frame(width: 40, height: 40)
+                    Label(
+                        hasCustomCover ? "Change Cover Photo…" : "Create Cover Photo…",
+                        systemImage: "photo.badge.plus"
+                    )
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tint)
+                    .lineLimit(1)
+                    // Shrinks rather than truncating when a translation is longer.
+                    .minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 6)
+                .frame(width: Mock.size.width - 24, height: Self.coverRowHeight)
+                .background(.white.opacity(0.1), in: .rect(cornerRadius: 8))
+                .offset(x: 12, y: Self.coverRowTop)
+
                 Label("Delete Project", systemImage: "trash")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.red)
                     .frame(width: Mock.size.width - 28, height: 32)
                     .background(.red.opacity(0.18), in: .capsule)
                     .position(x: Self.deleteButton.x, y: Self.deleteButton.y - Self.top)
+
+                if isShowingCoverMenu {
+                    coverMenu
+                        .offset(x: Self.menuLeading, y: Self.menuTop)
+                        .transition(.scale(scale: 0.6, anchor: .topLeading).combined(with: .opacity))
+                }
             }
             .frame(width: Mock.size.width, height: Mock.size.height - Self.top)
             .offset(y: Self.top)
         }
         .frame(width: Mock.size.width, height: Mock.size.height)
+    }
+
+    private func sectionHeader(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .textCase(.uppercase)
+            .font(.system(size: 8))
+            .foregroundStyle(.secondary)
+            .padding(.leading, 8)
+    }
+
+    /// The menu the cover button opens: make the cover from a photo or from an icon.
+    private var coverMenu: some View {
+        VStack(spacing: 0) {
+            menuItem("Photo", systemImage: "photo.on.rectangle")
+            Divider()
+            menuItem("Icon", systemImage: "square.grid.2x2")
+        }
+        .frame(width: Self.menuWidth)
+        .background(Color(white: 0.2), in: .rect(cornerRadius: 10))
+        .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+    }
+
+    private func menuItem(_ title: LocalizedStringKey, systemImage: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer(minLength: 0)
+            Image(systemName: systemImage)
+        }
+        .font(.system(size: 11))
+        .padding(.horizontal, 10)
+        .frame(height: Self.menuItemHeight)
+    }
+}
+
+/// The photo library sheet, opened by the cover menu's Photo item: a grid of photos.
+private struct MockPhotoLibrary: View {
+    private static let top: CGFloat = 50
+    private static let gridTop: CGFloat = 44
+    private static let columns = 4
+    private static let rows = 4
+    private static let spacing: CGFloat = 2
+    private static let cell = (Mock.size.width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
+
+    /// The center of photo `index`, counting across each row.
+    static func photoCenter(_ index: Int) -> CGPoint {
+        CGPoint(
+            x: CGFloat(index % columns) * (cell + spacing) + cell / 2,
+            y: top + gridTop + CGFloat(index / columns) * (cell + spacing) + cell / 2
+        )
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.25)
+
+            ZStack(alignment: .topLeading) {
+                UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22)
+                    .fill(Color(white: 0.11))
+
+                Text("Cancel")
+                    .font(.system(size: 11))
+                    .position(x: 30, y: 24)
+                Text("Photos")
+                    .font(.system(size: 12, weight: .semibold))
+                    .position(x: Mock.size.width / 2, y: 24)
+
+                VStack(spacing: Self.spacing) {
+                    ForEach(0..<Self.rows, id: \.self) { row in
+                        HStack(spacing: Self.spacing) {
+                            ForEach(0..<Self.columns, id: \.self) { column in
+                                MockPhoto(index: row * Self.columns + column, cornerRadius: 0)
+                                    .frame(width: Self.cell, height: Self.cell)
+                            }
+                        }
+                    }
+                }
+                .offset(y: Self.gridTop)
+            }
+            .frame(width: Mock.size.width, height: Mock.size.height - Self.top, alignment: .topLeading)
+            .clipped()
+            .offset(y: Self.top)
+        }
+        .frame(width: Mock.size.width, height: Mock.size.height)
+    }
+}
+
+/// The Icon Cover sheet, opened by the cover menu's Icon item: a preview, background colors, and icons.
+private struct MockIconPicker: View {
+    let symbol: String
+    let color: Color
+
+    /// A few of the real picker's choices, in the same order.
+    static let symbols = Array(IconCoverPicker.symbols.prefix(12))
+    static let colors: [Color] = [.green, .teal, .blue, .purple, .pink, .orange, .yellow]
+
+    private static let top: CGFloat = 50
+    private static let colorRowY: CGFloat = 158
+    private static let iconGridTop: CGFloat = 206
+    private static let iconColumns = 6
+
+    static let useButton = CGPoint(x: Mock.size.width - 26, y: top + 24)
+
+    static func colorCenter(_ index: Int) -> CGPoint {
+        CGPoint(x: 26 + CGFloat(index) * 28, y: top + colorRowY)
+    }
+
+    static func iconCenter(_ index: Int) -> CGPoint {
+        CGPoint(
+            x: 25 + CGFloat(index % iconColumns) * 34,
+            y: top + iconGridTop + CGFloat(index / iconColumns) * 34
+        )
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.25)
+
+            ZStack(alignment: .topLeading) {
+                UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22)
+                    .fill(Color(white: 0.11))
+
+                Text("Cancel")
+                    .font(.system(size: 11))
+                    .position(x: 30, y: 24)
+                Text("Icon Cover")
+                    .font(.system(size: 12, weight: .semibold))
+                    .position(x: Mock.size.width / 2, y: 24)
+                Text("Use")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tint)
+                    .position(x: Self.useButton.x, y: 24)
+
+                IconCoverArt(symbol: symbol, background: color)
+                    .frame(width: 72, height: 72)
+                    .clipShape(.rect(cornerRadius: 14))
+                    .position(x: Mock.size.width / 2, y: 84)
+
+                heading("Background")
+                    .position(x: Mock.size.width / 2, y: Self.colorRowY - 24)
+                ForEach(Array(Self.colors.enumerated()), id: \.offset) { index, swatch in
+                    Circle()
+                        .fill(swatch.gradient)
+                        .frame(width: 20, height: 20)
+                        .overlay {
+                            if swatch == color {
+                                Circle()
+                                    .strokeBorder(.white, lineWidth: 2)
+                                    .padding(-4)
+                            }
+                        }
+                        .position(x: Self.colorCenter(index).x, y: Self.colorRowY)
+                }
+
+                heading("Icon")
+                    .position(x: Mock.size.width / 2, y: Self.iconGridTop - 28)
+                ForEach(Array(Self.symbols.enumerated()), id: \.offset) { index, name in
+                    let isSelected = name == symbol
+                    Image(systemName: name)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            isSelected ? AnyShapeStyle(color.gradient) : AnyShapeStyle(.white.opacity(0.1)),
+                            in: .rect(cornerRadius: 7)
+                        )
+                        .position(x: Self.iconCenter(index).x, y: Self.iconCenter(index).y - Self.top)
+                }
+            }
+            .frame(width: Mock.size.width, height: Mock.size.height - Self.top, alignment: .topLeading)
+            .offset(y: Self.top)
+        }
+        .frame(width: Mock.size.width, height: Mock.size.height)
+    }
+
+    /// A section title, aligned to the leading edge of the sheet.
+    private func heading(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.system(size: 10, weight: .semibold))
+            .frame(width: Mock.size.width - 28, alignment: .leading)
     }
 }
 

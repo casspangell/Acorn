@@ -288,30 +288,23 @@ struct ContentView: View {
         .padding(.vertical, 12)
     }
 
-    /// One project in the overview: its name above a cover of the given size.
+    /// One project in the overview: just its cover, without the name.
     private func projectCard(for project: Project, width: CGFloat, height: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ProjectHeader(
-                project: project,
-                isCurrent: project.id == currentProject?.id,
-                isExpanded: false,
-                isEmpty: false,
-                isCompact: true,
-                onSelect: { openProject(project) }
+        Button {
+            openProject(project)
+        } label: {
+            ProjectCover(
+                photo: store.defaultCoverPhoto(for: project.id),
+                customImage: store.coverImages[project.id],
+                loadImageData: { await store.imageData(for: $0) },
+                aspectRatio: height > 0 ? width / height : 1
             )
-            Button {
-                openProject(project)
-            } label: {
-                ProjectCover(
-                    photo: store.defaultCoverPhoto(for: project.id),
-                    customImage: store.coverImages[project.id],
-                    loadImageData: { await store.imageData(for: $0) },
-                    aspectRatio: height > 0 ? width / height : 1
-                )
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Shows all photos in this project.")
         }
+        .buttonStyle(.plain)
+        // The name isn't shown, so VoiceOver reads it instead of describing the cover.
+        .accessibilityLabel(Text(project.name))
+        .accessibilityHint("Shows all photos in this project.")
+        .accessibilityAddTraits(project.id == currentProject?.id ? .isSelected : [])
         .frame(width: max(width, 0))
     }
 

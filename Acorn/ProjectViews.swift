@@ -59,7 +59,7 @@ struct ProjectHeader: View {
 }
 
 /// A large, rounded preview of a project's cover, used in the projects overview: a custom
-/// cover image if one was chosen, otherwise the project's first photo.
+/// cover image if one was chosen, otherwise the project's first photo, or the app icon if it has none.
 /// Shows the small grid thumbnail right away, then swaps in a sharper version.
 struct ProjectCover: View {
     /// The project's first photo, or `nil` if it has none yet.
@@ -86,15 +86,10 @@ struct ProjectCover: View {
                         .resizable()
                         .scaledToFill()
                 } else {
-                    VStack(spacing: 8) {
-                        Image(systemName: "camera")
-                            .font(.largeTitle)
-                        Text("No photos yet")
-                            .font(.headline)
-                    }
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.ultraThinMaterial)
+                    // A new project with no photos or custom cover shows the app icon.
+                    Image(.defaultProjectCover)
+                        .resizable()
+                        .scaledToFill()
                 }
             }
             .clipShape(.rect(cornerRadius: 20))
@@ -119,7 +114,6 @@ struct ProjectCover: View {
             Text("No photos yet")
         }
     }
-
 }
 
 /// Decodes photos at just the size they're shown (much faster than decoding them full size).
@@ -198,6 +192,8 @@ struct ProjectSettingsView: View {
     @State private var editedCover: UIImage?
     @State private var pickerItem: PhotosPickerItem?
     @State private var isLoadingCover = false
+    @State private var isChoosingIcon = false
+    @State private var isPickingPhoto = false
 
     init(
         project: Project,
@@ -242,6 +238,19 @@ struct ProjectSettingsView: View {
                     }
                 }
             }
+            // Attached here rather than to the cover row: Form rows are built lazily and
+            // can be recreated, which would close a sheet presented from inside one.
+            .photosPicker(isPresented: $isPickingPhoto, selection: $pickerItem, matching: .images)
+            .sheet(isPresented: $isChoosingIcon) {
+                IconCoverPicker { image in
+                    pickerItem = nil
+                    editedCover = image
+                }
+            }
+            .onChange(of: pickerItem) { _, item in
+                guard let item else { return }
+                Task { await loadCover(from: item) }
+            }
             .navigationTitle("Project Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -282,28 +291,26 @@ struct ProjectSettingsView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    PhotosPicker(selection: $pickerItem, matching: .images) {
-                        Label(editedCover == nil ? "Choose Photo…" : "Change Photo…", systemImage: "photo.on.rectangle")
-                    }
-
-                    if editedCover != nil {
-                        Button("Use First Photo", systemImage: "arrow.uturn.backward") {
-                            editedCover = nil
-                            pickerItem = nil
+                    Menu {
+                        Button("Photo", systemImage: "photo.on.rectangle") {
+                            isPickingPhoto = true
                         }
+                        Button("Icon", systemImage: "square.grid.2x2") {
+                            isChoosingIcon = true
+                        }
+                    } label: {
+                        Label(editedCover == nil ? "Create Cover Photo…" : "Change Cover Photo…", systemImage: "photo.badge.plus")
+                            .multilineTextAlignment(.leading)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 // Without this, a Form row with several buttons triggers all of them on any tap.
                 .buttonStyle(.borderless)
             }
         } header: {
             Text("Cover Photo")
         } footer: {
-            Text("Shown for the project on the main screen. Without a cover photo, the project's first photo is used.")
-        }
-        .onChange(of: pickerItem) { _, item in
-            guard let item else { return }
-            Task { await loadCover(from: item) }
+            Text("Shown for the project on the main screen. Create one from a photo or an icon. Without one, the project's first photo is used, or the app icon until you take a photo.")
         }
     }
 
@@ -314,11 +321,9 @@ struct ProjectSettingsView: View {
                 .resizable()
                 .scaledToFill()
         } else {
-            Image(systemName: "photo")
-                .font(.title2)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.fill.tertiary)
+            Image(.defaultProjectCover)
+                .resizable()
+                .scaledToFill()
         }
     }
 
