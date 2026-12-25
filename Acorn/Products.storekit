@@ -1,0 +1,33 @@
+{
+  "identifier" : "6F1D2A4B",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+    {
+      "displayPrice" : "2.99",
+      "familyShareable" : false,
+      "internalID" : "6F1D2A4C",
+      "localizations" : [
+        {
+          "description" : "Create as many projects as you like.",
+          "displayName" : "Unlimited Projects",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.cassidypangellpersonalteam.Acorn.unlimitedProjects",
+      "referenceName" : "Unlimited Projects",
+      "type" : "NonConsumable"
+    }
+  ],
+  "settings" : {
+    "_failTransactionsEnabled" : false
+  },
+  "subscriptionGroups" : [
+
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}
