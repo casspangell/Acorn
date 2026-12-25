@@ -158,12 +158,17 @@ struct ContentView: View {
             .sheet(item: $projectShowingSettings) { project in
                 ProjectSettingsView(
                     project: project,
+                    coverImage: store.coverImages[project.id],
+                    defaultCoverPhoto: store.defaultCoverPhoto(for: project.id),
                     onRename: { newName in
                         store.updateProject(project.id) { $0.name = newName }
                     },
+                    onChangeCover: { image in
+                        Task { await store.setCoverImage(image, for: project.id) }
+                    },
                     onDelete: { deleteProject(project) }
                 )
-                .presentationDetents([.medium])
+                .presentationDetents([.height(540), .large])
             }
             .projectNameAlert(
                 "New Project",
@@ -298,7 +303,8 @@ struct ContentView: View {
                 openProject(project)
             } label: {
                 ProjectCover(
-                    photo: store.photos(in: project.id).first,
+                    photo: store.defaultCoverPhoto(for: project.id),
+                    customImage: store.coverImages[project.id],
                     loadImageData: { await store.imageData(for: $0) },
                     aspectRatio: height > 0 ? width / height : 1
                 )

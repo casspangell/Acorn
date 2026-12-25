@@ -36,12 +36,17 @@ final class PhotoStore {
     private(set) var projects: [Project] = []
     /// Photos from every project, sorted newest first.
     private(set) var photos: [Photo] = []
+    /// Custom cover images chosen in project settings. Projects without one use their first photo.
+    private(set) var coverImages: [Project.ID: UIImage] = [:]
     /// Whether `load()` has finished (so an empty store really means there's nothing saved).
     private(set) var hasLoaded = false
 
     private let database: PhotoDatabase?
     /// The most recent database write; each new write waits for it, keeping them in order.
     private var lastWrite: Task<Void, Never>?
+
+    /// The longest side, in pixels, that custom cover images are stored at.
+    private nonisolated static let coverPixelSize = 1600
 
     private nonisolated static let thumbnailSize = CGSize(width: 300, height: 300)
 
@@ -70,6 +75,11 @@ final class PhotoStore {
 
     func project(withID id: Project.ID?) -> Project? {
         projects.first { $0.id == id }
+    }
+
+    /// The photo used as a project's cover when no custom image is set: its first (oldest) photo.
+    func defaultCoverPhoto(for projectID: Project.ID) -> Photo? {
+        photos(in: projectID).last
     }
 
     /// The full-size JPEG data for a photo, once any pending saves have finished.
@@ -119,6 +129,15 @@ final class PhotoStore {
         } catch {
             print("Couldn't load photos: \(error)")
         }
+
+        do {
+            let coverData = try await database.loadCoverImages()
+            coverImages = await Task.detached(priority: .userInitiated) {
+                coverData.compactMapValues { ImageDownsampler.image(from: $0, maxPixelSize: Self.coverPixelSize) }
+            }.value
+        } catch {
+            print("Couldn't load cover images: \(error)")
+        }
     }
 
     // MARK: - Projects
@@ -136,6 +155,7 @@ final class PhotoStore {
     func deleteProject(_ id: Project.ID) {
         photos.removeAll { $0.projectID == id }
         projects.removeAll { $0.id == id }
+        coverImages[id] = nil
         write { try await $0.deleteProject(id: id) }
     }
 
@@ -145,6 +165,25 @@ final class PhotoStore {
         change(&projects[index])
         let project = projects[index]
         write { try await $0.updateProject(project) }
+    }
+
+    /// Sets a project's custom cover image, or with `nil` goes back to using its first photo.
+    func setCoverImage(_ image: UIImage?, for projectID: Project.ID) async {
+        guard let image else {
+            coverImages[projectID] = nil
+            write { try await $0.setCoverImage(nil, for: projectID) }
+            return
+        }
+        // Shrink and encode off the main thread; covers never need to be full size.
+        let prepared = await Task.detached(priority: .userInitiated) { () -> (UIImage, Data)? in
+            guard let data = image.jpegData(compressionQuality: 0.9),
+                  let small = ImageDownsampler.image(from: data, maxPixelSize: Self.coverPixelSize),
+                  let smallData = small.jpegData(compressionQuality: 0.85) else { return nil }
+            return (small, smallData)
+        }.value
+        guard let (cover, data) = prepared else { return }
+        coverImages[projectID] = cover
+        write { try await $0.setCoverImage(data, for: projectID) }
     }
 
     /// Moves every unassigned photo into `projectID`.

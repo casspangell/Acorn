@@ -1,4 +1,5 @@
 import ImageIO
+import PhotosUI
 import SwiftUI
 
 /// The row above a project: its name. Tapping the name opens the project
@@ -57,11 +58,14 @@ struct ProjectHeader: View {
     }
 }
 
-/// A large, rounded preview of a project's most recent photo, used in the projects overview.
+/// A large, rounded preview of a project's cover, used in the projects overview: a custom
+/// cover image if one was chosen, otherwise the project's first photo.
 /// Shows the small grid thumbnail right away, then swaps in a sharper version.
 struct ProjectCover: View {
-    /// The project's latest photo, or `nil` if it has none yet.
+    /// The project's first photo, or `nil` if it has none yet.
     let photo: Photo?
+    /// A cover image chosen in project settings; shown instead of `photo` when set.
+    var customImage: UIImage? = nil
     /// Loads a photo's full-size JPEG data, for the sharper version.
     var loadImageData: (Photo.ID) async -> Data? = { _ in nil }
     /// Width divided by height; the overview mosaic uses wide and tall covers as well as squares.
@@ -73,7 +77,11 @@ struct ProjectCover: View {
         Color.clear
             .aspectRatio(aspectRatio, contentMode: .fit)
             .overlay {
-                if let photo {
+                if let customImage {
+                    Image(uiImage: customImage)
+                        .resizable()
+                        .scaledToFill()
+                } else if let photo {
                     Image(uiImage: image ?? photo.thumbnail)
                         .resizable()
                         .scaledToFill()
@@ -92,9 +100,10 @@ struct ProjectCover: View {
             .clipShape(.rect(cornerRadius: 20))
             .accessibilityElement()
             .accessibilityLabel(accessibilityText)
-            .task(id: photo?.id) {
+            // Reruns if the custom cover is removed, so the first photo loads sharply again.
+            .task(id: [photo?.id.uuidString, String(customImage == nil)]) {
                 image = nil
-                guard let id = photo?.id, let data = await loadImageData(id) else { return }
+                guard customImage == nil, let id = photo?.id, let data = await loadImageData(id) else { return }
                 image = await Task.detached(priority: .userInitiated) {
                     ImageDownsampler.image(from: data, maxPixelSize: 1200)
                 }.value
@@ -102,8 +111,10 @@ struct ProjectCover: View {
     }
 
     private var accessibilityText: Text {
-        if let photo {
-            Text("Latest photo, taken \(photo.createdAt.formatted(date: .abbreviated, time: .shortened))")
+        if customImage != nil {
+            Text("Project cover photo")
+        } else if let photo {
+            Text("First photo, taken \(photo.createdAt.formatted(date: .abbreviated, time: .shortened))")
         } else {
             Text("No photos yet")
         }
@@ -166,23 +177,44 @@ private struct ProjectNameAlert: ViewModifier {
     }
 }
 
-/// Settings for one project, opened from inside it. Currently lets the user rename the project.
+/// Settings for one project, opened from inside it: its name, cover photo, and deleting it.
 struct ProjectSettingsView: View {
     let project: Project
+    /// The project's current custom cover image, if any.
+    var coverImage: UIImage? = nil
+    /// The photo used as the cover when there's no custom image (the project's first photo).
+    var defaultCoverPhoto: Photo? = nil
     /// Receives the new, trimmed name when the user taps Save.
     let onRename: (String) -> Void
+    /// Receives the new cover image (or `nil` to go back to the first photo) when the user taps Save.
+    var onChangeCover: (UIImage?) -> Void = { _ in }
     /// Permanently deletes the project; called after the user confirms.
     let onDelete: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var isConfirmingDelete = false
+    /// The cover as edited in this sheet; only saved when the user taps Save.
+    @State private var editedCover: UIImage?
+    @State private var pickerItem: PhotosPickerItem?
+    @State private var isLoadingCover = false
 
-    init(project: Project, onRename: @escaping (String) -> Void, onDelete: @escaping () -> Void) {
+    init(
+        project: Project,
+        coverImage: UIImage? = nil,
+        defaultCoverPhoto: Photo? = nil,
+        onRename: @escaping (String) -> Void,
+        onChangeCover: @escaping (UIImage?) -> Void = { _ in },
+        onDelete: @escaping () -> Void
+    ) {
         self.project = project
+        self.coverImage = coverImage
+        self.defaultCoverPhoto = defaultCoverPhoto
         self.onRename = onRename
+        self.onChangeCover = onChangeCover
         self.onDelete = onDelete
         _name = State(initialValue: project.name)
+        _editedCover = State(initialValue: coverImage)
     }
 
     private var trimmedName: String {
@@ -197,19 +229,18 @@ struct ProjectSettingsView: View {
                         .submitLabel(.done)
                         .onSubmit(save)
                 }
-            }
-            // Pinned to the very bottom of the sheet, away from everyday settings.
-            .safeAreaInset(edge: .bottom) {
-                Button(role: .destructive) {
-                    isConfirmingDelete = true
-                } label: {
-                    Label("Delete Project", systemImage: "trash")
-                        .frame(maxWidth: .infinity)
+
+                coverSection
+
+                // Last in the list, away from everyday settings.
+                Section {
+                    Button(role: .destructive) {
+                        isConfirmingDelete = true
+                    } label: {
+                        Label("Delete Project", systemImage: "trash")
+                            .frame(maxWidth: .infinity)
+                    }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .tint(.red)
-                .padding()
             }
             .navigationTitle("Project Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -219,7 +250,7 @@ struct ProjectSettingsView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
-                        .disabled(trimmedName.isEmpty)
+                        .disabled(trimmedName.isEmpty || isLoadingCover)
                 }
             }
             .alert(
@@ -237,10 +268,80 @@ struct ProjectSettingsView: View {
         }
     }
 
+    private var coverSection: some View {
+        Section {
+            HStack(spacing: 16) {
+                coverPreview
+                    .frame(width: 72, height: 72)
+                    .clipShape(.rect(cornerRadius: 12))
+                    .overlay {
+                        if isLoadingCover {
+                            ProgressView()
+                        }
+                    }
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    PhotosPicker(selection: $pickerItem, matching: .images) {
+                        Label(editedCover == nil ? "Choose Photo…" : "Change Photo…", systemImage: "photo.on.rectangle")
+                    }
+
+                    if editedCover != nil {
+                        Button("Use First Photo", systemImage: "arrow.uturn.backward") {
+                            editedCover = nil
+                            pickerItem = nil
+                        }
+                    }
+                }
+                // Without this, a Form row with several buttons triggers all of them on any tap.
+                .buttonStyle(.borderless)
+            }
+        } header: {
+            Text("Cover Photo")
+        } footer: {
+            Text("Shown for the project on the main screen. Without a cover photo, the project's first photo is used.")
+        }
+        .onChange(of: pickerItem) { _, item in
+            guard let item else { return }
+            Task { await loadCover(from: item) }
+        }
+    }
+
+    @ViewBuilder
+    private var coverPreview: some View {
+        if let image = editedCover ?? defaultCoverPhoto?.thumbnail {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+        } else {
+            Image(systemName: "photo")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.fill.tertiary)
+        }
+    }
+
+    /// Loads the image the user picked from their library, shrunk to a sensible size.
+    private func loadCover(from item: PhotosPickerItem) async {
+        isLoadingCover = true
+        defer { isLoadingCover = false }
+        guard let data = try? await item.loadTransferable(type: Data.self) else { return }
+        let image = await Task.detached(priority: .userInitiated) {
+            ImageDownsampler.image(from: data, maxPixelSize: 1600)
+        }.value
+        // Ignore a slow load if the user has since picked something else.
+        guard pickerItem == item, let image else { return }
+        editedCover = image
+    }
+
     private func save() {
         guard !trimmedName.isEmpty else { return }
         if trimmedName != project.name {
             onRename(trimmedName)
+        }
+        if editedCover !== coverImage {
+            onChangeCover(editedCover)
         }
         dismiss()
     }

@@ -12,6 +12,8 @@ nonisolated final class ProjectRecord {
     var createdAt: Date
     var hasCelebratedFirstPhoto: Bool
     var celebratedWeekCount: Int
+    /// A photo the user chose as the project's cover, or `nil` to use the project's first photo.
+    @Attribute(.externalStorage) var coverImageData: Data?
 
     @Relationship(deleteRule: .cascade, inverse: \PhotoRecord.project)
     var photos: [PhotoRecord] = []
@@ -110,7 +112,26 @@ actor PhotoDatabase {
         try? photo(withID: id)?.imageData
     }
 
+    /// The custom cover image data for every project that has one.
+    func loadCoverImages() throws -> [UUID: Data] {
+        let projects = try modelContext.fetch(FetchDescriptor<ProjectRecord>(
+            predicate: #Predicate { $0.coverImageData != nil }
+        ))
+        var covers: [UUID: Data] = [:]
+        for project in projects {
+            covers[project.uuid] = project.coverImageData
+        }
+        return covers
+    }
+
     // MARK: Projects
+
+    /// Sets (or, with `nil`, removes) a project's custom cover image.
+    func setCoverImage(_ data: Data?, for projectID: UUID) throws {
+        guard let record = try projectRecord(withID: projectID) else { return }
+        record.coverImageData = data
+        try modelContext.save()
+    }
 
     func insertProject(_ project: Project) throws {
         modelContext.insert(ProjectRecord(project))
