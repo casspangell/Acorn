@@ -38,7 +38,7 @@ enum TutorialStep: Int, CaseIterable, Identifiable {
         case .renameProject:
             "Open a project and tap the gear button. Type a new name, then tap Save."
         case .deleteProject:
-            "Open a project and tap the gear button to open its settings. Delete Project is at the bottom. You’ll always be asked first, because it can’t be undone."
+            "Open a project and tap the gear button to open its settings. Delete Project is at the bottom. This can’t be undone."
         }
     }
 
